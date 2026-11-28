@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Farm Together 3D Online - Bản Mở Rộng Toàn Diện</title>
+    <!-- Tailwind CSS CDN cho giao diện HUD & Cửa hàng sắc nét -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 CDN cho đồ họa 3D mượt mà -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Google Font: Nunito (tròn trịa, vui tươi chuẩn phong cách Farm Together) -->
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+
+    <style>
+        /* Khóa toàn màn hình ngang 100vw x 100dvh, không cuộn trang */
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100dvh;
+            overflow: hidden;
+            font-family: 'Nunito', sans-serif;
+            background: #1e293b;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        #canvas-container canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Hiệu ứng nút bấm nổi 3D chuẩn game */
+        .ft-btn {
+            transition: transform 0.1s ease, filter 0.15s ease, box-shadow 0.15s ease;
+            box-shadow: 0 4px 0 rgba(15, 23, 42, 0.45), 0 6px 14px rgba(0, 0, 0, 0.25);
+        }
+        .ft-btn:hover {
+            filter: brightness(1.07);
+        }
+        .ft-btn:active {
+            transform: translateY(2px) scale(0.97);
+            box-shadow: 0 2px 0 rgba(15, 23, 42, 0.45);
+        }
+
+        /* Ẩn thanh cuộn cho thanh chọn hạt giống và tab */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        /* Hiệu ứng chữ nổi 3D khi thu hoạch/nhận thưởng */
+        @keyframes floatUpFade {
+            0%   { opacity: 1; transform: translate(-50%, 0) scale(0.85); }
+            20%  { opacity: 1; transform: translate(-50%, -14px) scale(1.08); }
+            100% { opacity: 0; transform: translate(-50%, -56px) scale(0.95); }
+        }
+        .popup-3d {
+            position: fixed;
+            pointer-events: none;
+            z-index: 35;
+            font-weight: 900;
+            text-shadow: 0 2px 6px rgba(0,0,0,0.85), 0 0 2px #000;
+            animation: floatUpFade 1.25s ease-out forwards;
+            white-space: nowrap;
+        }
+
+        /* Hiệu ứng nhấp nháy thông báo nhiệm vụ hoàn thành */
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.75); }
+            50%      { box-shadow: 0 0 0 8px rgba(250, 204, 21, 0); }
+        }
+        .quest-ready-glow {
+            animation: pulseGlow 1.5s infinite;
+        }
+
+        /* Joystick cảm ứng cho di động */
+        #joystick-zone {
+            width: 112px;
+            height: 112px;
+            border-radius: 9999px;
+            background: rgba(15, 23, 42, 0.42);
+            border: 2px solid rgba(255, 255, 255, 0.35);
+            backdrop-filter: blur(4px);
+            position: relative;
+            touch-action: none;
+        }
+        #joystick-knob {
+            width: 46px;
+            height: 46px;
+            border-radius: 9999px;
+            background: radial-gradient(circle at 35% 35%, #fef08a, #f59e0b);
+            border: 3px solid #fff;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+
+        /* Nhắc xoay ngang khi thiết bị di động ở chế độ dọc */
+        #portrait-overlay {
+            display: none;
+        }
+        @media (max-width: 720px) and (orientation: portrait) {
+            #portrait-overlay.active-warning {
+                display: flex;
+            }
+        }
+    </style>
+</head>
+<body class="text-white">
+    <!-- KHUNG CANVAS 3D -->
+    <div id="canvas-container"></div>
+
+    <!-- LỚP CHỨA CHỮ NỔI 3D -->
+    <div id="popups-layer" class="fixed inset-0 pointer-events-none z-30 overflow-hidden"></div>
+
+    <!-- GIAO DIỆN HUD TOÀN MÀN HÌNH NGANG (Gọn ở các góc, tối đa hóa tầm nhìn 3D) -->
+    <div id="hud-layer" class="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-2 sm:p-3">
+
+        <!-- HÀNG TRÊN: THÔNG TIN TÀI NGUYÊN (TRÁI) & ĐIỀU KHIỂN CHỨC NĂNG (PHẢI) -->
+        <div class="flex items-start justify-between gap-2 w-full">
+
+            <!-- CỤM TRÁI: CẤP ĐỘ, VÀNG, KIM CƯƠNG, HUY CHƯƠNG, CẢNH QUAN & XĂNG -->
+            <div class="pointer-events-auto flex flex-col gap-1.5 max-w-[54vw]">
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <!-- Thẻ Nông dân & Cấp độ -->
+                    <button id="btn-profile" title="Đổi tên nông dân & xem mã trực tuyến"
+                        class="ft-btn bg-slate-900/80 backdrop-blur-md border-2 border-emerald-400/80 rounded-2xl px-2.5 py-1 flex items-center gap-2">
+                        <div class="w-7 h-7 rounded-xl bg-gradient-to-br from-emerald-400 to-green-600 flex items-center justify-center text-sm font-black text-slate-950 shadow">
+                            <span id="hud-level">1</span>
+                        </div>
+                        <div class="text-left leading-tight">
+                            <div id="hud-name" class="text-[11px] sm:text-xs font-black text-white max-w-[100px] sm:max-w-[140px] truncate">Nông Dân</div>
+                            <div class="w-16 sm:w-20 h-1.5 bg-slate-700 rounded-full overflow-hidden mt-0.5">
+                                <div id="hud-xp-bar" class="h-full bg-gradient-to-r from-lime-400 to-emerald-400 transition-all duration-300" style="width: 10%"></div>
+                            </div>
+                        </div>
+                    </button>
+
+                    <!-- Vàng -->
+                    <div class="bg-slate-900/80 backdrop-blur-md border-2 border-yellow-400/75 rounded-2xl px-2.5 py-1 flex items-center gap-1 text-xs sm:text-sm font-black text-yellow-300 shadow-lg">
+                        <span>🪙</span><span id="hud-gold">300</span>
+                    </div>
+
+                    <!-- Huy chương (Ribbons) -->
+                    <div title="Huy chương từ Nhiệm vụ - dùng mua Nhà, Vòi phun, Cá Vàng & Mở đất"
+                        class="bg-slate-900/80 backdrop-blur-md border-2 border-rose-400/80 rounded-2xl px-2.5 py-1 flex items-center gap-1 text-xs sm:text-sm font-black text-rose-300 shadow-lg">
+                        <span>🎗️</span><span id="hud-ribbons">2</span>
+                    </div>
+
+                    <!-- Kim cương -->
+                    <div class="bg-slate-900/80 backdrop-blur-md border-2 border-cyan-400/75 rounded-2xl px-2.5 py-1 flex items-center gap-1 text-xs sm:text-sm font-black text-cyan-300 shadow-lg">
+                        <span>💎</span><span id="hud-diamonds">5</span>
+                    </div>
+
+                    <!-- Điểm Cảnh quan -->
+                    <div title="Điểm Cảnh Quan từ Nhà & Trang trí"
+                        class="hidden md:flex bg-slate-900/80 backdrop-blur-md border-2 border-fuchsia-400/70 rounded-2xl px-2.5 py-1 items-center gap-1 text-xs font-black text-fuchsia-200 shadow-lg">
+                        <span>🏡</span><span id="hud-landscape">0</span>
+                    </div>
+                </div>
+
+                <!-- Thanh Nhiên liệu Máy cày & Buff Nhà đang kích hoạt -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <div class="bg-slate-900/75 backdrop-blur-md border border-orange-400/60 rounded-xl px-2 py-0.5 flex items-center gap-1.5 text-[11px] font-black">
+                        <span>⛽</span>
+                        <div class="w-20 sm:w-24 h-2 bg-slate-700 rounded-full overflow-hidden">
+                            <div id="hud-fuel-bar" class="h-full bg-gradient-to-r from-red-500 via-amber-400 to-lime-400 transition-all duration-200" style="width: 100%"></div>
+                        </div>
+                        <span id="hud-fuel-text" class="text-amber-300">100%</span>
+                    </div>
+
+                    <!-- Hiệu ứng Buff Nhà nông trại (ẩn khi không có buff) -->
+                    <div id="hud-buff-badge" class="hidden bg-gradient-to-r from-amber-500/90 to-orange-500/90 border border-yellow-200 rounded-xl px-2.5 py-0.5 text-[11px] font-black text-amber-950 shadow">
+                        ✨ Buff Nhà: <span id="hud-buff-timer">60s</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- CỤM PHẢI: CỬA HÀNG, NHIỆM VỤ, MÙA, TRỢ LÝ AI, CHAT, CAMERA & FULLSCREEN -->
+            <div class="pointer-events-auto flex flex-col items-end gap-1.5">
+                <div class="flex flex-wrap items-center justify-end gap-1.5">
+                    <!-- Nút Cửa hàng (Phím B) -->
+                    <button id="btn-shop" title="Mở Cửa hàng Toàn Diện (Phím B)"
+                        class="ft-btn bg-gradient-to-b from-amber-400 to-orange-500 border-2 border-yellow-100 rounded-2xl px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-black text-amber-950 flex items-center gap-1">
+                        <span>🛒</span><span class="hidden sm:inline">Cửa hàng</span>
+                    </button>
+
+                    <!-- Nút Nhiệm vụ & Huy chương (Phím Q) -->
+                    <button id="btn-quests" title="Bảng Nhiệm vụ & Huy chương (Phím Q)"
+                        class="ft-btn relative bg-gradient-to-b from-rose-500 to-pink-600 border-2 border-rose-200 rounded-2xl px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-black text-white flex items-center gap-1">
+                        <span>📋</span><span class="hidden sm:inline">Nhiệm vụ</span>
+                        <span id="quest-badge-dot" class="hidden absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-yellow-300 text-slate-950 text-[10px] font-black flex items-center justify-center border-2 border-slate-900">!</span>
+                    </button>
+
+                    <!-- Nút Mùa & Thời tiết -->
+                    <button id="btn-season" title="Bấm để chuyển mùa trải nghiệm ngay"
+                        class="ft-btn bg-slate-900/80 backdrop-blur-md border-2 border-sky-300/70 rounded-2xl px-2.5 py-1.5 text-xs font-black text-white flex items-center gap-1.5">
+                        <span id="hud-season-icon">🌸</span>
+                        <span id="hud-season-name" class="hidden md:inline">Xuân</span>
+                        <span id="hud-season-timer" class="text-[10px] text-sky-200 font-bold">01:30</span>
+                    </button>
+
+                    <!-- Bật/tắt 2 Trợ lý AI -->
+                    <button id="btn-bots" title="Bật/Tắt Trợ lý AI Bé Na & Anh Ba"
+                        class="ft-btn bg-emerald-600/90 border-2 border-emerald-200 rounded-2xl px-2 py-1.5 text-xs font-black text-white flex items-center gap-1">
+                        <span>🤝</span><span id="hud-bots-label" class="hidden lg:inline">AI: Bật</span>
+                    </button>
+
+                    <!-- Khung Chat & Người chơi Online -->
+                    <button id="btn-chat" title="Chat & Người chơi trực tuyến"
+                        class="ft-btn bg-indigo-600/90 border-2 border-indigo-200 rounded-2xl px-2 py-1.5 text-xs font-black text-white flex items-center gap-1">
+                        <span>💬</span><span id="hud-online-count" class="text-indigo-100">1</span>
+                    </button>
+
+                    <!-- Toàn màn hình -->
+                    <button id="btn-fullscreen" title="Toàn màn hình"
+                        class="ft-btn bg-slate-800/90 border-2 border-slate-400/70 rounded-2xl w-8 h-8 flex items-center justify-center text-sm font-black text-white">
+                        ⛶
+                    </button>
+                </div>
+
+                <!-- Thanh công cụ Camera nhỏ gọn (Zoom +/- & Góc nhìn Cao/Thấp) + Mini Tiến độ Nhiệm vụ -->
+                <div class="flex items-center gap-1.5">
+                    <div class="bg-slate-900/75 backdrop-blur-md border border-white/20 rounded-xl p-0.5 flex items-center gap-0.5">
+                        <button id="btn-zoom-in" title="Phóng to" class="w-6 h-6 rounded-lg hover:bg-white/15 text-xs font-black">＋</button>
+                        <button id="btn-zoom-out" title="Thu nhỏ" class="w-6 h-6 rounded-lg hover:bg-white/15 text-xs font-black">－</button>
+                        <button id="btn-cam-angle" title="Đổi góc nhìn Cao / Thấp" class="px-1.5 h-6 rounded-lg hover:bg-white/15 text-[10px] font-black text-sky-200">🎥 Cao</button>
+                    </div>
+                    <button id="btn-sound" title="Bật/Tắt âm thanh" class="bg-slate-900/75 backdrop-blur-md border border-white/20 rounded-xl w-7 h-7 flex items-center justify-center text-xs">🔊</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- GIỮA MÀN HÌNH: GỢI Ý NGỮ CẢNH (TRẠM XĂNG / MỞ RỘNG ĐẤT / NHÀ / CHẾ ĐỘ ĐẶT VẬT PHẨM) -->
+        <div class="flex flex-col items-center gap-1.5 my-auto pointer-events-none">
+            <!-- Gợi ý khi đứng gần Trạm xăng / Khu đất khóa / Nhà 3D -->
+            <div id="context-hint" class="hidden pointer-events-auto bg-slate-900/90 backdrop-blur-md border-2 border-yellow-300 text-yellow-100 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-black shadow-2xl flex items-center gap-2">
+                <span id="context-hint-text">⛽ Đang đổ đầy nhiên liệu...</span>
+                <button id="context-hint-btn" class="hidden bg-amber-400 hover:bg-amber-300 text-amber-950 px-2.5 py-0.5 rounded-full text-xs font-black">Thực hiện</button>
+            </div>
+
+            <!-- Thanh trạng thái chế độ Đặt vật phẩm từ Cửa hàng -->
+            <div id="place-mode-bar" class="hidden pointer-events-auto bg-amber-950/90 backdrop-blur-md border-2 border-amber-400 text-amber-100 px-3.5 py-1.5 rounded-2xl text-xs sm:text-sm font-black shadow-2xl flex items-center gap-2.5">
+                <span id="place-mode-text">🔨 Đang chọn đặt: Cây Táo — Bấm Space để đặt</span>
+                <button id="btn-cancel-place" class="bg-rose-500 hover:bg-rose-400 text-white px-2.5 py-1 rounded-xl text-[11px] font-black">✕ Hủy (ESC)</button>
+            </div>
+        </div>
+
+        <!-- HÀNG DƯỚI: JOYSTICK (TRÁI) | THANH CHỌN HẠT GIỐNG (GIỮA) | NÚT HÀNH ĐỘNG & MÁY CÀY (PHẢI) -->
+        <div class="flex items-end justify-between gap-2 w-full">
+
+            <!-- TRÁI: JOYSTICK CẢM ỨNG & HƯỚNG DẪN PHÍM TẮT -->
+            <div class="pointer-events-auto flex items-end gap-2">
+                <div id="joystick-zone" title="Kéo để di chuyển nhân vật">
+                    <div id="joystick-knob"></div>
+                </div>
+                <div class="hidden xl:block bg-slate-900/70 backdrop-blur-sm px-2.5 py-1.5 rounded-xl text-[10px] font-bold text-slate-200 border border-white/15 leading-relaxed">
+                    <div><span class="text-amber-300">WASD</span>: Đi • <span class="text-emerald-300">Space</span>: Tương tác</div>
+                    <div><span class="text-orange-300">T</span>: Máy cày • <span class="text-sky-300">R</span>: Tưới • <span class="text-rose-300">X</span>: Dọn ô</div>
+                    <div><span class="text-yellow-300">B</span>: Cửa hàng • <span class="text-pink-300">Q</span>: Nhiệm vụ • Kéo chuột: Xoay</div>
+                </div>
+            </div>
+
+            <!-- GIỮA: THANH CHỌN NHANH 6 HẠT GIỐNG -->
+            <div class="pointer-events-auto max-w-[44vw] sm:max-w-[50vw]">
+                <div id="crop-bar" class="bg-slate-900/80 backdrop-blur-md border-2 border-white/25 rounded-2xl p-1 flex items-center gap-1 overflow-x-auto no-scrollbar shadow-xl">
+                    <!-- Render động bằng JavaScript -->
+                </div>
+            </div>
+
+            <!-- PHẢI: CỤM NÚT HÀNH ĐỘNG CHÍNH (MÁY CÀY, TƯỚI, XẺNG, TƯƠNG TÁC THÔNG MINH) -->
+            <div class="pointer-events-auto flex items-end gap-1.5 sm:gap-2">
+                <div class="flex flex-col gap-1.5">
+                    <div class="flex items-center gap-1.5">
+                        <button id="btn-water" title="Tưới nước riêng (Phím R)"
+                            class="ft-btn bg-sky-500 border-2 border-sky-200 rounded-xl w-10 h-10 flex items-center justify-center text-lg">
+                            💧
+                        </button>
+                        <button id="btn-clear" title="Xẻng dọn ô đất (Phím X)"
+                            class="ft-btn bg-slate-700 border-2 border-slate-400 rounded-xl w-10 h-10 flex items-center justify-center text-lg">
+                            ⛏️
+                        </button>
+                    </div>
+                    <button id="btn-tractor" title="Lái / Xuống Máy Cày 3x3 (Phím T)"
+                        class="ft-btn bg-gradient-to-b from-red-500 to-rose-600 border-2 border-rose-200 rounded-2xl px-3 py-2 text-xs font-black text-white flex items-center justify-center gap-1">
+                        <span>🚜</span><span id="tractor-btn-label">Máy cày</span>
+                    </button>
+                </div>
+
+                <!-- Nút Tương Tác Thông Minh 1 Chạm (Space) -->
+                <button id="btn-action" title="Tương tác thông minh (Phím Space)"
+                    class="ft-btn bg-gradient-to-b from-emerald-400 to-green-600 border-4 border-lime-100 rounded-3xl w-20 h-20 sm:w-24 sm:h-24 flex flex-col items-center justify-center text-center p-1 shadow-2xl">
+                    <span id="action-icon" class="text-2xl sm:text-3xl leading-none">🌱</span>
+                    <span id="action-label" class="text-[11px] sm:text-xs font-black text-slate-950 leading-tight mt-0.5">Tương tác</span>
+                    <span id="action-sub" class="text-[9px] font-extrabold text-emerald-950/90 leading-none mt-0.5">1x1 Ô</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- CỬA SỔ CỬA HÀNG TOÀN DIỆN (5 TAB - PHÍM B) -->
+    <!-- =================================================================== -->
+    <div id="shop-modal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+        <div class="bg-slate-900 border-2 border-amber-400/90 rounded-3xl w-full max-w-5xl max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl">
+            <!-- Header Cửa hàng -->
+            <div class="px-4 py-2.5 bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 flex items-center justify-between gap-2 border-b-2 border-amber-300/40 shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">🛒</span>
+                    <div>
+                        <h2 class="text-sm sm:text-lg font-black text-white leading-tight">Cửa Hàng Nông Trại Toàn Diện</h2>
+                        <p class="text-[11px] font-bold text-amber-100 hidden sm:block">Chọn vật phẩm để đặt trực tiếp lên nông trại 3D hoặc nâng cấp & mở rộng đất</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1.5 sm:gap-2">
+                    <div class="bg-slate-950/55 border border-yellow-300/60 rounded-xl px-2 py-1 text-xs font-black text-yellow-300">🪙 <span id="shop-gold">0</span></div>
+                    <div class="bg-slate-950/55 border border-rose-300/60 rounded-xl px-2 py-1 text-xs font-black text-rose-300">🎗️ <span id="shop-ribbons">0</span></div>
+                    <div class="bg-slate-950/55 border border-cyan-300/60 rounded-xl px-2 py-1 text-xs font-black text-cyan-300">💎 <span id="shop-diamonds">0</span></div>
+                    <button id="btn-close-shop" class="w-8 h-8 rounded-xl bg-slate-950/45 hover:bg-rose-600 text-white font-black flex items-center justify-center transition">✕</button>
+                </div>
+            </div>
+
+            <!-- 5 Tabs Cửa hàng -->
+            <div class="px-3 py-2 bg-slate-800/95 border-b border-slate-700 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+                <button data-tab="crops" class="shop-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition shrink-0">🌱 Hạt giống</button>
+                <button data-tab="farms" class="shop-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition shrink-0">🌳 Cây & Vật nuôi</button>
+                <button data-tab="ponds" class="shop-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition shrink-0">🐟 Ao Cá 3D</button>
+                <button data-tab="decor" class="shop-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition shrink-0">🏠 Nhà & Trang trí</button>
+                <button data-tab="upgrades" class="shop-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition shrink-0">⚡ Nâng cấp & Mở rộng</button>
+            </div>
+
+            <!-- Danh sách vật phẩm -->
+            <div id="shop-content" class="flex-1 overflow-y-auto p-3 sm:p-4">
+                <!-- Render bằng JavaScript -->
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- BẢNG NHIỆM VỤ & HUY CHƯƠNG (PHÍM Q) -->
+    <!-- =================================================================== -->
+    <div id="quest-modal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+        <div class="bg-slate-900 border-2 border-rose-400/90 rounded-3xl w-full max-w-2xl max-h-[86dvh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-4 py-3 bg-gradient-to-r from-rose-600 via-pink-600 to-rose-700 flex items-center justify-between border-b border-rose-300/40 shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">📋</span>
+                    <div>
+                        <h2 class="text-base sm:text-lg font-black text-white leading-tight">Nhiệm Vụ & Đơn Hàng Nông Sản</h2>
+                        <p class="text-[11px] font-bold text-rose-100">Hoàn thành đơn hàng để nhận Vàng, XP và Huy Chương 🎗️ quý hiếm!</p>
+                    </div>
+                </div>
+                <button id="btn-close-quests" class="w-8 h-8 rounded-xl bg-slate-950/40 hover:bg-slate-950 text-white font-black flex items-center justify-center">✕</button>
+            </div>
+            <div id="quest-list" class="flex-1 overflow-y-auto p-3 sm:p-4 flex flex-col gap-3">
+                <!-- Render bằng JavaScript -->
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- KHUNG CHAT & NGƯỜI CHƠI ONLINE (THU GỌN BÊN PHẢI) -->
+    <!-- =================================================================== -->
+    <div id="chat-drawer" class="hidden fixed right-2 sm:right-3 top-24 bottom-24 w-72 sm:w-80 z-40 bg-slate-900/95 backdrop-blur-md border-2 border-indigo-400/80 rounded-3xl flex flex-col overflow-hidden shadow-2xl">
+        <div class="px-3.5 py-2 bg-indigo-700 flex items-center justify-between shrink-0">
+            <div class="text-xs font-black text-white flex items-center gap-1.5">
+                <span>🌐</span> <span>Trực Tuyến & Chat (<span id="chat-online-num">1</span>)</span>
+            </div>
+            <button id="btn-close-chat" class="w-6 h-6 rounded-lg bg-slate-950/35 hover:bg-rose-500 text-xs font-black">✕</button>
+        </div>
+        <!-- Danh sách người chơi đang online -->
+        <div id="online-players-list" class="px-3 py-1.5 bg-slate-800/90 border-b border-slate-700 flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11px] font-bold shrink-0">
+            <span class="px-2 py-0.5 rounded-full bg-emerald-900/80 text-emerald-300 shrink-0">● Bạn</span>
+        </div>
+        <!-- Tin nhắn -->
+        <div id="chat-messages" class="flex-1 overflow-y-auto p-3 flex flex-col gap-1.5 text-xs">
+            <div class="text-slate-400 italic text-[11px]">Chào mừng đến nông trại trực tuyến! Hãy trò chuyện với mọi người.</div>
+        </div>
+        <!-- Form gửi tin nhắn -->
+        <form id="chat-form" class="p-2 bg-slate-800 border-t border-slate-700 flex items-center gap-1.5 shrink-0">
+            <input id="chat-input" type="text" maxlength="100" placeholder="Nhập tin nhắn..."
+                class="flex-1 bg-slate-950 border border-slate-600 focus:border-indigo-400 rounded-xl px-2.5 py-1.5 text-xs text-white outline-none">
+            <button type="submit" class="bg-indigo-500 hover:bg-indigo-400 text-white px-3 py-1.5 rounded-xl text-xs font-black">Gửi</button>
+        </form>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- HỘP THOẠI HỒ SƠ & ĐỔI TÊN (KHÔNG DÙNG PROMPT/ALERT) -->
+    <!-- =================================================================== -->
+    <div id="profile-modal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border-2 border-emerald-400 rounded-3xl w-full max-w-md p-4 shadow-2xl">
+            <h3 class="text-lg font-black text-emerald-300 mb-2">👨‍🌾 Hồ Sơ Nông Dân</h3>
+            <label class="block text-xs font-bold text-slate-300 mb-1">Tên hiển thị trên bản đồ 3D:</label>
+            <input id="profile-name-input" type="text" maxlength="20"
+                class="w-full bg-slate-950 border-2 border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-sm font-bold text-white outline-none mb-3">
+            <div class="bg-slate-800/80 rounded-xl p-2.5 text-[11px] text-slate-300 mb-4 break-all">
+                <div class="font-black text-slate-200 mb-0.5">Mã người chơi (UID):</div>
+                <div id="profile-uid" class="font-mono text-emerald-300">Đang kết nối...</div>
+                <div id="profile-sync-status" class="mt-1 text-amber-300 font-bold">Trạng thái: Khởi tạo...</div>
+            </div>
+            <!-- Nút tải file game 1 chạm (không cần mở Notepad hay copy code) -->
+            <div class="bg-amber-950/60 border border-amber-400/50 rounded-2xl p-3 mb-4">
+                <div class="text-xs font-black text-amber-300 mb-1">🌐 Muốn tạo link web cực nhanh?</div>
+                <p class="text-[11px] text-slate-300 mb-2 leading-snug">Bấm nút dưới để tải sẵn tệp <strong>index.html</strong> về máy, sau đó chỉ cần thả tệp này lên <strong>tiiny.host</strong> là có ngay link chơi!</p>
+                <button id="btn-download-game" class="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 text-xs font-black transition">
+                    💾 Tải tệp index.html (1 chạm)
+                </button>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button id="btn-cancel-profile" class="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs font-black">Đóng</button>
+                <button id="btn-save-profile" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black">Lưu tên</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- TOAST THÔNG BÁO GÓC DƯỚI GIỮA -->
+    <div id="toast-container" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-1.5 pointer-events-none w-[90vw] max-w-md"></div>
+
+    <!-- NHẮC XOAY NGANG KHI MỞ TRÊN ĐIỆN THOẠI CẦM DỌC -->
+    <div id="portrait-overlay" class="active-warning fixed inset-0 z-[60] bg-slate-950/95 backdrop-blur-md flex-col items-center justify-center p-6 text-center">
+        <div class="text-6xl mb-3 animate-bounce">📱🔄</div>
+        <h2 class="text-xl font-black text-amber-300 mb-2">Xoay Ngang Màn Hình</h2>
+        <p class="text-sm text-slate-300 max-w-xs mb-5">
+            <strong>Farm Together 3D Online</strong> được thiết kế tối ưu cho màn hình ngang toàn khung hình để bạn lái máy cày và quản lý nông trại 24x24 thoải mái nhất!
+        </p>
+        <div class="flex flex-col gap-2.5 w-full max-w-xs">
+            <button id="btn-portrait-fs" class="ft-btn bg-amber-400 text-amber-950 py-3 rounded-2xl font-black text-sm">⛶ Bật Toàn Màn Hình & Xoay Ngang</button>
+            <button id="btn-portrait-dismiss" class="bg-slate-800 border border-slate-600 text-slate-300 py-2.5 rounded-2xl font-bold text-xs">Tiếp tục chơi ở chế độ hiện tại</button>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- SCRIPT CHÍNH: THREE.JS + GAME LOGIC + WEB AUDIO + FIREBASE SYNC -->
+    <!-- =================================================================== -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // =========================================================================
+        // 1. CẤU HÌNH THẾ GIỚI 3D, HẠT GIỐNG, VẬT PHẨM, AO CÁ, NHÀ & MÙA
+        // =========================================================================
+        const TILE_SIZE = 2.2;
+        const GRID_SIZE = 24;          // Bản đồ 24x24 ô (chia thành 3x3 khu, mỗi khu 8x8 ô)
+        const ZONE_TILES = 8;
+        const HALF_WORLD = (GRID_SIZE * TILE_SIZE) / 2;
+        const SEASON_DURATION_SEC = 90;
+
+        // Vị trí Trạm Xăng 3D nằm góc khu trung tâm (ô 8,8)
+        const GAS_TILE = { gx: 8, gz: 8 };
+        const GAS_STATION_WORLD = {
+            x: (GAS_TILE.gx - GRID_SIZE / 2 + 0.5) * TILE_SIZE,
+            z: (GAS_TILE.gz - GRID_SIZE / 2 + 0.5) * TILE_SIZE
+        };
+
+        // 9 khu đất (3x3): khu trung tâm (1,1) mở sẵn, 8 khu xung quanh mua mở rộng
+        const ZONES = [
+            { zx: 0, zz: 0, name: 'Góc Tây Bắc',  cost: 4,   currency: 'ribbons',  desc: 'Đất cao nguyên rộng 8x8 ô.' },
+            { zx: 1, zz: 0, name: 'Cánh Đồng Bắc', cost: 400, currency: 'gold',     desc: 'Khu đất màu mỡ phía Bắc (8x8).' },
+            { zx: 2, zz: 0, name: 'Góc Đông Bắc',  cost: 5,   currency: 'ribbons',  desc: 'Khu đồi nắng phía Đông Bắc.' },
+            { zx: 0, zz: 1, name: 'Thảo Nguyên Tây', cost: 500, currency: 'gold',   desc: 'Thích hợp xây ao cá & trang trại.' },
+            { zx: 1, zz: 1, name: 'Khu Trung Tâm', cost: 0,   currency: 'gold',     desc: 'Nông trại khởi đầu kèm Trạm Xăng.' },
+            { zx: 2, zz: 1, name: 'Vườn Phía Đông', cost: 500, currency: 'gold',    desc: 'Vùng đất bằng phẳng phía Đông.' },
+            { zx: 0, zz: 2, name: 'Góc Tây Nam',   cost: 4,   currency: 'ribbons',  desc: 'Khu sinh thái yên bình.' },
+            { zx: 1, zz: 2, name: 'Cánh Đồng Nam', cost: 450, currency: 'gold',     desc: 'Khu đất ấm áp phía Nam (8x8).' },
+            { zx: 2, zz: 2, name: 'Góc Đông Nam',  cost: 6,   currency: 'ribbons',  desc: 'Vùng đất vàng cho nông trại lớn.' }
+        ];
+        const ZONE_MAP = Object.fromEntries(ZONES.map(z => [`${z.zx},${z.zz}`, z]));
+
+        // 6 loại hạt giống trồng theo luống
+        const CROPS = [
+            { id: 'carrot',     name: 'Cà rốt',   emoji: '🥕', level: 1, cost: 15,  sell: 38,  xp: 14, timeSec: 12, color: 0xf97316 },
+            { id: 'wheat',      name: 'Lúa mì',   emoji: '🌾', level: 1, cost: 25,  sell: 65,  xp: 20, timeSec: 18, color: 0xeab308 },
+            { id: 'tomato',     name: 'Cà chua',  emoji: '🍅', level: 2, cost: 40,  sell: 108, xp: 30, timeSec: 25, color: 0xef4444 },
+            { id: 'corn',       name: 'Ngô ngọt', emoji: '🌽', level: 2, cost: 60,  sell: 160, xp: 42, timeSec: 32, color: 0xfacc15 },
+            { id: 'strawberry', name: 'Dâu tây',  emoji: '🍓', level: 3, cost: 90,  sell: 245, xp: 58, timeSec: 40, color: 0xf43f5e },
+            { id: 'pumpkin',    name: 'Bí ngô',   emoji: '🎃', level: 4, cost: 140, sell: 390, xp: 85, timeSec: 52, color: 0xea580c }
+        ];
+        const CROP_MAP = Object.fromEntries(CROPS.map(c => [c.id, c]));
+
+        // Vật phẩm đặt 3D: Cây ăn quả, Vật nuôi, Ao cá liên kết, Nhà 3D & Trang trí
+        const PLACEABLES = [
+            // Cây ăn quả & Vật nuôi (thu hoạch vĩnh viễn)
+            { id: 'apple_tree',     category: 'farms', name: 'Cây Táo',           emoji: '🍎', level: 1, cost: 120, currency: 'gold',     sell: 48,  xp: 22, timeSec: 24, landscape: 6,  desc: 'Trồng 1 lần, tự ra táo thu hoạch mãi mãi!' },
+            { id: 'orange_tree',    category: 'farms', name: 'Cây Cam',           emoji: '🍊', level: 2, cost: 220, currency: 'gold',     sell: 92,  xp: 36, timeSec: 32, landscape: 8,  desc: 'Cây ăn quả thơm ngon, sinh lời đều đặn.' },
+            { id: 'chicken',        category: 'farms', name: 'Gà Mái Đẻ Trứng',   emoji: '🐔', level: 1, cost: 150, currency: 'gold',     sell: 60,  xp: 26, timeSec: 22, landscape: 5,  desc: 'Gà 3D đáng yêu, tự đẻ trứng mỗi 22 giây.' },
+            { id: 'cow',            category: 'farms', name: 'Bò Sữa',            emoji: '🐄', level: 3, cost: 360, currency: 'gold',     sell: 155, xp: 58, timeSec: 38, landscape: 10, desc: 'Cho sữa tươi giá trị cao liên tục.' },
+            // Ao cá 3D tự liên kết mặt nước
+            { id: 'pond_carp',      category: 'ponds', name: 'Ao Cá Chép',        emoji: '🐟', level: 1, cost: 170, currency: 'gold',     sell: 72,  xp: 30, timeSec: 26, landscape: 10, isPond: true, fishColor: 0xf97316, desc: 'Đặt cạnh nhau tự nối thành hồ cá lớn 3D!' },
+            { id: 'pond_salmon',    category: 'ponds', name: 'Ao Cá Hồi',         emoji: '🐠', level: 2, cost: 290, currency: 'gold',     sell: 128, xp: 48, timeSec: 34, landscape: 14, isPond: true, fishColor: 0xfb7185, desc: 'Cá hồi bơi lội sống động, lợi nhuận cao.' },
+            { id: 'pond_goldfish',  category: 'ponds', name: 'Ao Cá Vàng Hiếm',   emoji: '🐡', level: 1, cost: 2,   currency: 'ribbons',  sell: 220, xp: 78, timeSec: 28, landscape: 22, isPond: true, fishColor: 0xfacc15, desc: 'Mua bằng Huy chương 🎗️, giá bán cực cao!' },
+            // Nhà nông trại 3D & Trang trí tiện ích
+            { id: 'wood_house',     category: 'decor', name: 'Nhà Gỗ Nông Trại',  emoji: '🏡', level: 1, cost: 2,   currency: 'ribbons',  sell: 0,   xp: 50, timeSec: 0,  landscape: 35, isHouse: true, desc: 'Đứng gần kích hoạt Buff +35% giá bán & đầy xăng!' },
+            { id: 'windmill_house', category: 'decor', name: 'Nhà Cối Xay Gió',   emoji: '🌬️', level: 2, cost: 4,  currency: 'ribbons',  sell: 0,   xp: 90, timeSec: 0,  landscape: 65, isHouse: true, desc: 'Cánh quạt quay 3D! Buff tăng tốc cây & +35% Vàng!' },
+            { id: 'sprinkler',      category: 'decor', name: 'Vòi Phun Tự Động',  emoji: '⛲', level: 1, cost: 2,   currency: 'diamonds', sell: 0,   xp: 20, timeSec: 0,  landscape: 15, desc: 'Tự động tưới ẩm liên tục vùng 3x3 ô xung quanh!' },
+            { id: 'stone_path',     category: 'decor', name: 'Đường Đá Lát',      emoji: '🪨', level: 1, cost: 15,  currency: 'gold',     sell: 0,   xp: 5,  timeSec: 0,  landscape: 4,  desc: 'Lát lối đi sạch đẹp giữa các luống cây.' },
+            { id: 'flower_bed',     category: 'decor', name: 'Bụi Hoa Rực Rỡ',    emoji: '🌺', level: 1, cost: 35,  currency: 'gold',     sell: 0,   xp: 12, timeSec: 0,  landscape: 12, desc: 'Tăng điểm Cảnh quan & tô điểm nông trại.' }
+        ];
+        const PLACEABLE_MAP = Object.fromEntries(PLACEABLES.map(p => [p.id, p]));
+
+        // Các gói nâng cấp máy cày & quy đổi tài nguyên
+        const UPGRADES = [
+            { id: 'turbo_engine', name: 'Động cơ Turbo',       emoji: '🚀', cost: 220, currency: 'gold',     maxLevel: 3,  desc: 'Tăng +18% tốc độ đi bộ & lái máy cày mỗi cấp.' },
+            { id: 'eco_fuel',     name: 'Bình xăng Tiết kiệm', emoji: '⛽', cost: 180, currency: 'gold',     maxLevel: 3,  desc: 'Giảm 25% lượng xăng tiêu hao mỗi lần cày 3x3.' },
+            { id: 'fast_growth',  name: 'Đất Màu Mỡ',          emoji: '✨', cost: 2,   currency: 'diamonds', maxLevel: 3,  desc: 'Giảm 15% thời gian lớn của cây, vật nuôi & cá.' },
+            { id: 'gold_pack',    name: 'Đổi 2💎 lấy 350🪙',   emoji: '💰', cost: 2,   currency: 'diamonds', maxLevel: 99, desc: 'Quy đổi nhanh Kim cương thành Vàng.' },
+            { id: 'ribbon_pack',  name: 'Đổi 3💎 lấy 2🎗️',     emoji: '🎗️', cost: 3,   currency: 'diamonds', maxLevel: 99, desc: 'Quy đổi Kim cương thành Huy chương quý hiếm.' }
+        ];
+
+        const SEASONS = [
+            { name: 'Xuân', icon: '🌸', sky: 0x7dd3fc, fog: 0xbae6fd, ground: 0x65a30d, weather: 'none' },
+            { name: 'Hạ',   icon: '🌦️', sky: 0x64748b, fog: 0x94a3b8, ground: 0x4d7c0f, weather: 'rain' },
+            { name: 'Thu',  icon: '🍂', sky: 0xfdba74, fog: 0xfed7aa, ground: 0xa16207, weather: 'none' },
+            { name: 'Đông', icon: '❄️', sky: 0xcbd5e1, fog: 0xe2e8f0, ground: 0xdbeafe, weather: 'snow' }
+        ];
+
+        // =========================================================================
+        // 2. ÂM THANH WEB AUDIO API (KHÔNG CẦN FILE NGOÀI)
+        // =========================================================================
+        let audioCtx = null;
+        let soundEnabled = true;
+
+        function playTone(freq, duration = 0.12, type = 'sine', gainVal = 0.12, endFreq = null) {
+            if (!soundEnabled) return;
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, audioCtx.currentTime + duration);
+                gain.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch (_) {}
+        }
+
+        const sfx = {
+            plow:    () => playTone(160, 0.11, 'triangle', 0.14, 95),
+            plant:   () => { playTone(380, 0.08, 'sine', 0.11, 560); },
+            water:   () => { playTone(520, 0.12, 'sine', 0.09, 780); },
+            harvest: () => { playTone(523, 0.09, 'triangle', 0.13); setTimeout(() => playTone(659, 0.09, 'triangle', 0.13), 65); setTimeout(() => playTone(784, 0.14, 'triangle', 0.13), 130); },
+            levelUp: () => { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.16, 'triangle', 0.14), i * 85)); },
+            unlock:  () => { [440, 554, 659, 880].forEach((f, i) => setTimeout(() => playTone(f, 0.14, 'sine', 0.14), i * 70)); },
+            fuel:    () => playTone(290, 0.08, 'sine', 0.06, 360),
+            error:   () => playTone(180, 0.16, 'sawtooth', 0.09, 120),
+            click:   () => playTone(600, 0.05, 'sine', 0.07)
+        };
+
+        // =========================================================================
+        // 3. TRẠNG THÁI GAME & HÀM TOÁN HỌC LƯỚI 24x24
+        // =========================================================================
+        const gameState = {
+            playerName: 'Nông Dân #' + Math.floor(100 + Math.random() * 900),
+            gold: 300,
+            diamonds: 5,
+            ribbons: 2,
+            level: 1,
+            xp: 0,
+            fuel: 100,
+            landscapeScore: 0,
+            houseBuffUntil: 0,
+            onTractor: false,
+            selectedCropId: 'carrot',
+            placingItemId: null,
+            activeShopTab: 'crops',
+            upgrades: { turbo_engine: 0, eco_fuel: 0, fast_growth: 0 },
+            unlockedZones: new Set(['1,1']),
+            quests: [],
+            seasonIndex: 0,
+            seasonTimer: SEASON_DURATION_SEC,
+            botsEnabled: true,
+            tiles: new Map(),
+            remotePlayers: new Map(),
+            chatMessages: []
+        };
+
+        const camState = { yaw: 0.45, distance: 17.5, pitchHigh: true };
+        const keys = {};
+        const joyInput = { x: 0, z: 0 };
+
+        function tileKey(gx, gz) { return `${gx},${gz}`; }
+
+        function gridToWorld(gx, gz) {
+            return {
+                x: (gx - GRID_SIZE / 2 + 0.5) * TILE_SIZE,
+                z: (gz - GRID_SIZE / 2 + 0.5) * TILE_SIZE
+            };
+        }
+
+        function worldToGrid(wx, wz) {
+            return {
+                gx: Math.floor(wx / TILE_SIZE + GRID_SIZE / 2),
+                gz: Math.floor(wz / TILE_SIZE + GRID_SIZE / 2)
+            };
+        }
+
+        function getZoneKeyForTile(gx, gz) {
+            const zx = Math.floor(gx / ZONE_TILES);
+            const zz = Math.floor(gz / ZONE_TILES);
+            return `${zx},${zz}`;
+        }
+
+        function isTileUnlocked(gx, gz) {
+            if (gx < 0 || gz < 0 || gx >= GRID_SIZE || gz >= GRID_SIZE) return false;
+            return gameState.unlockedZones.has(getZoneKeyForTile(gx, gz));
+        }
+
+        function isReservedTile(gx, gz) {
+            return gx === GAS_TILE.gx && gz === GAS_TILE.gz;
+        }
+
+        function getOrCreateTile(gx, gz) {
+            const k = tileKey(gx, gz);
+            let t = gameState.tiles.get(k);
+            if (!t) {
+                t = { gx, gz, type: 'grass', cropId: null, placeableId: null, plantedAt: null, duration: 0, watered: false };
+                gameState.tiles.set(k, t);
+            }
+            return t;
+        }
+
+        function isHouseBuffActive() {
+            return gameState.houseBuffUntil > Date.now();
+        }
+
+        function getGrowthMultiplier() {
+            let mult = Math.max(0.45, 1 - (gameState.upgrades.fast_growth || 0) * 0.15);
+            if (isHouseBuffActive()) mult *= 0.8;
+            return mult;
+        }
+
+        function getTileProgress(t) {
+            if (!t || !t.plantedAt || !t.duration) return 0;
+            const effectiveDuration = t.watered ? t.duration * 0.72 : t.duration;
+            return Math.min(1, (Date.now() - t.plantedAt) / Math.max(1000, effectiveDuration));
+        }
+
+        function getCropStage(t) {
+            if (!t || !t.cropId) return 0;
+            const p = getTileProgress(t);
+            if (p >= 1) return 3;
+            if (p >= 0.6) return 2;
+            if (p >= 0.25) return 1;
+            return 0;
+        }
+
+        function getXpNeeded(lv) { return lv * 120; }
+
+        function awardResources(gold = 0, xp = 0, diamonds = 0, ribbons = 0) {
+            const buffBonus = (gold > 0 && isHouseBuffActive()) ? Math.round(gold * 0.35) : 0;
+            gameState.gold += gold + buffBonus;
+            gameState.diamonds += diamonds;
+            gameState.ribbons += ribbons;
+            gameState.xp += xp;
+
+            let leveled = false;
+            while (gameState.xp >= getXpNeeded(gameState.level)) {
+                gameState.xp -= getXpNeeded(gameState.level);
+                gameState.level++;
+                gameState.diamonds += 2;
+                gameState.ribbons += 1;
+                leveled = true;
+            }
+            if (leveled) {
+                sfx.levelUp();
+                showToast(`🎉 LÊN CẤP ${gameState.level}! Thưởng +2💎 và +1🎗️ Huy chương!`, 'success');
+                renderCropBar();
+            }
+            updateHUD();
+            scheduleCloudSave();
+        }
+
+        function recalcLandscapeScore() {
+            let score = 0;
+            gameState.tiles.forEach(t => {
+                if (t.type === 'placeable' && t.placeableId) {
+                    score += PLACEABLE_MAP[t.placeableId]?.landscape || 0;
+                }
+            });
+            gameState.landscapeScore = score;
+        }
+
+        // =========================================================================
+        // 4. KHỞI TẠO THẾ GIỚI THREE.JS 3D (SÂN CỎ, 9 KHU ĐẤT, TRẠM XĂNG, AI, THỜI TIẾT)
+        // =========================================================================
+        let scene, camera, renderer, groundMat, ambientLight, sunLight;
+        let playerChar = null;
+        let tractorGroup = null;
+        let targetHighlightGroup = null;
+        let weatherPoints = null;
+        let weatherGeo = null;
+        const tileMeshes = new Map();
+        const zoneOverlays = new Map();
+        const remoteMeshes = new Map();
+        const aiHelpers = [];
+
+        const drySoilMat = new THREE.MeshLambertMaterial({ color: 0x7c4a21 });
+        const wetSoilMat = new THREE.MeshLambertMaterial({ color: 0x45250e });
+
+        function makeTextSprite(text, bgColor = 'rgba(15,23,42,0.85)', textColor = '#fef08a') {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 72;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = bgColor;
+            ctx.beginPath();
+            ctx.roundRect(6, 8, 244, 56, 18);
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            ctx.fillStyle = textColor;
+            ctx.font = 'bold 26px Nunito, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 128, 37);
+            const tex = new THREE.CanvasTexture(canvas);
+            const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+            const sprite = new THREE.Sprite(mat);
+            sprite.scale.set(3.2, 0.9, 1);
+            return sprite;
+        }
+
+        function createCharacterMesh(shirtColor, hatColor, labelText) {
+            const root = new THREE.Group();
+            const bodyGroup = new THREE.Group();
+            root.add(bodyGroup);
+
+            const skinMat = new THREE.MeshLambertMaterial({ color: 0xfde68a });
+            const shirtMat = new THREE.MeshLambertMaterial({ color: shirtColor });
+            const pantsMat = new THREE.MeshLambertMaterial({ color: 0x1e3a8a });
+            const hatMat = new THREE.MeshLambertMaterial({ color: hatColor });
+
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.78, 0.42), shirtMat);
+            torso.position.y = 0.95;
+            torso.castShadow = true;
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.56), skinMat);
+            head.position.y = 1.66;
+            head.castShadow = true;
+
+            const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.58, 0.08, 12), hatMat);
+            brim.position.y = 1.96;
+            const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.24, 10), hatMat);
+            crown.position.y = 2.1;
+
+            const legL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.58, 0.24), pantsMat);
+            legL.position.set(-0.18, 0.32, 0);
+            const legR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.58, 0.24), pantsMat);
+            legR.position.set(0.18, 0.32, 0);
+
+            const armL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.6, 0.2), shirtMat);
+            armL.position.set(-0.46, 0.98, 0);
+            const armR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.6, 0.2), shirtMat);
+            armR.position.set(0.46, 0.98, 0);
+
+            bodyGroup.add(torso, head, brim, crown, legL, legR, armL, armR);
+
+            if (labelText) {
+                const tag = makeTextSprite(labelText, 'rgba(15,23,42,0.75)', '#ffffff');
+                tag.position.y = 2.75;
+                tag.scale.set(2.2, 0.62, 1);
+                bodyGroup.add(tag);
+            }
+
+            return { root, bodyGroup, legL, legR, armL, armR };
+        }
+
+        function buildTractorMesh() {
+            const g = new THREE.Group();
+            const redMat = new THREE.MeshLambertMaterial({ color: 0xdc2626 });
+            const darkMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+            const yellowMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+
+            const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.62, 2.05), redMat);
+            chassis.position.set(0, 0.72, 0.08);
+            chassis.castShadow = true;
+
+            const hood = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.56, 1.0), redMat);
+            hood.position.set(0, 1.15, 0.55);
+            hood.castShadow = true;
+
+            const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.72, 8), darkMat);
+            pipe.position.set(0.42, 1.55, 0.62);
+
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.2, 0.55), darkMat);
+            seat.position.set(0, 1.12, -0.32);
+
+            const plowBar = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.16, 0.24), yellowMat);
+            plowBar.position.set(0, 0.32, -1.22);
+
+            const wheels = [];
+            const wheelSpecs = [
+                [-0.78, 0.56, -0.58, 0.56, 0.34],
+                [ 0.78, 0.56, -0.58, 0.56, 0.34],
+                [-0.72, 0.38,  0.68, 0.38, 0.26],
+                [ 0.72, 0.38,  0.68, 0.38, 0.26]
+            ];
+            wheelSpecs.forEach(([x, y, z, r, w]) => {
+                const wheel = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 14), darkMat);
+                wheel.rotation.z = Math.PI / 2;
+                wheel.position.set(x, y, z);
+                wheel.castShadow = true;
+                g.add(wheel);
+                wheels.push(wheel);
+            });
+
+            g.add(chassis, hood, pipe, seat, plowBar);
+            g.userData.wheels = wheels;
+            return g;
+        }
+
+        function buildGasStationMesh() {
+            const g = new THREE.Group();
+            const pad = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 2.1), new THREE.MeshLambertMaterial({ color: 0x475569 }));
+            pad.position.y = 0.07;
+            const pump = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.65, 0.65), new THREE.MeshLambertMaterial({ color: 0xef4444 }));
+            pump.position.set(0, 0.92, 0);
+            pump.castShadow = true;
+            const screen = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.38, 0.68), new THREE.MeshLambertMaterial({ color: 0xfef08a }));
+            screen.position.set(0, 1.32, 0);
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.22, 2.2), new THREE.MeshLambertMaterial({ color: 0xf59e0b }));
+            roof.position.y = 2.65;
+            roof.castShadow = true;
+            const poleL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.6, 8), new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+            poleL.position.set(-0.9, 1.35, -0.9);
+            const poleR = poleL.clone();
+            poleR.position.set(0.9, 1.35, -0.9);
+            const sign = makeTextSprite('⛽ XĂNG MIỄN PHÍ', 'rgba(220,38,38,0.92)', '#fef08a');
+            sign.position.set(0, 3.45, 0);
+            g.add(pad, pump, screen, roof, poleL, poleR, sign);
+            g.position.set(GAS_STATION_WORLD.x, 0, GAS_STATION_WORLD.z);
+            return g;
+        }
+
+        function buildZoneVisuals() {
+            const zoneSpan = ZONE_TILES * TILE_SIZE;
+            ZONES.forEach(z => {
+                const key = `${z.zx},${z.zz}`;
+                if (key === '1,1') return;
+
+                const group = new THREE.Group();
+                const cx = (z.zx - 1) * zoneSpan;
+                const cz = (z.zz - 1) * zoneSpan;
+                group.position.set(cx, 0, cz);
+
+                const veil = new THREE.Mesh(
+                    new THREE.PlaneGeometry(zoneSpan - 0.15, zoneSpan - 0.15),
+                    new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.36 })
+                );
+                veil.rotation.x = -Math.PI / 2;
+                veil.position.y = 0.05;
+                group.add(veil);
+
+                // Hàng rào gỗ bao quanh khu đất khóa
+                const fenceMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+                const half = zoneSpan / 2 - 0.25;
+                [
+                    [0, 0.45, -half, zoneSpan - 0.5, 0.14, 0.14],
+                    [0, 0.45,  half, zoneSpan - 0.5, 0.14, 0.14],
+                    [-half, 0.45, 0, 0.14, 0.14, zoneSpan - 0.5],
+                    [ half, 0.45, 0, 0.14, 0.14, zoneSpan - 0.5]
+                ].forEach(([bx, by, bz, w, h, d]) => {
+                    const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), fenceMat);
+                    bar.position.set(bx, by, bz);
+                    group.add(bar);
+                });
+
+                const unit = z.currency === 'ribbons' ? '🎗️' : '🪙';
+                const sign = makeTextSprite(`🔒 ${z.cost}${unit}`, 'rgba(15,23,42,0.88)', '#fde047');
+                sign.position.set(0, 2.3, 0);
+                sign.scale.set(3.4, 0.95, 1);
+                group.add(sign);
+
+                scene.add(group);
+                zoneOverlays.set(key, group);
+            });
+            refreshZoneVisuals();
+        }
+
+        function refreshZoneVisuals() {
+            zoneOverlays.forEach((group, key) => {
+                group.visible = !gameState.unlockedZones.has(key);
+            });
+        }
+
+        function initThreeScene() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x7dd3fc);
+            scene.fog = new THREE.Fog(0xbae6fd, 34, 98);
+
+            camera = new THREE.PerspectiveCamera(48, container.clientWidth / container.clientHeight, 0.1, 220);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.innerHTML = '';
+            container.appendChild(renderer.domElement);
+
+            // Ánh sáng mặt trời & môi trường
+            ambientLight = new THREE.HemisphereLight(0xffffff, 0x365314, 0.78);
+            scene.add(ambientLight);
+            sunLight = new THREE.DirectionalLight(0xfffbeb, 0.95);
+            sunLight.position.set(22, 34, 18);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.set(1024, 1024);
+            sunLight.shadow.camera.near = 5;
+            sunLight.shadow.camera.far = 95;
+            const d = 32;
+            sunLight.shadow.camera.left = -d;
+            sunLight.shadow.camera.right = d;
+            sunLight.shadow.camera.top = d;
+            sunLight.shadow.camera.bottom = -d;
+            scene.add(sunLight);
+
+            // Thảm cỏ rộng & lưới ô đất 24x24
+            groundMat = new THREE.MeshLambertMaterial({ color: 0x65a30d });
+            const ground = new THREE.Mesh(new THREE.PlaneGeometry(GRID_SIZE * TILE_SIZE + 50, GRID_SIZE * TILE_SIZE + 50), groundMat);
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            const gridHelper = new THREE.GridHelper(GRID_SIZE * TILE_SIZE, GRID_SIZE, 0x3f6212, 0x4d7c0f);
+            gridHelper.position.y = 0.02;
+            gridHelper.material.transparent = true;
+            gridHelper.material.opacity = 0.35;
+            scene.add(gridHelper);
+
+            // Hàng rào biên ngoài cùng
+            buildZoneVisuals();
+            scene.add(buildGasStationMesh());
+
+            // Nhân vật chính & Máy cày 3x3
+            playerChar = createCharacterMesh(0x2563eb, 0xf59e0b, null);
+            playerChar.root.position.set(0, 0, 1.5);
+            tractorGroup = buildTractorMesh();
+            tractorGroup.visible = false;
+            playerChar.root.add(tractorGroup);
+            scene.add(playerChar.root);
+
+            // Khung sáng định vị 1x1 hoặc 3x3
+            targetHighlightGroup = new THREE.Group();
+            
